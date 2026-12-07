@@ -19,6 +19,14 @@ static int change_directory(const SimpleCommand *command) {
         perror("vtsh: cd");
         return 1;
     }
+    char *cwd = getcwd(NULL, 0);
+    if (cwd == NULL || setenv("PWD", cwd, 1) == -1) {
+        perror("vtsh: cd: PWD");
+        unsetenv("PWD");
+        free(cwd);
+        return 1;
+    }
+    free(cwd);
     return 0;
 }
 

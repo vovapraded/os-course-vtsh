@@ -1,6 +1,6 @@
 import os
 
-from base_test import BaseShellTest
+from base_test import BaseShellTest, VTSH_EXECUTABLE
 
 
 class TestShellBasics(BaseShellTest):
@@ -29,10 +29,10 @@ class TestShellBasics(BaseShellTest):
         self.assertFalse(os.path.exists("./bar"))
 
     def test_stdin_interaction(self):
-        self.execute("/bin/echo hello | /bin/cat", "hello")
+        self.execute("/bin/cat\nhello\nworld", "hello\nworld")
 
     def test_nested_shells(self):
-        self.execute("/bin/sh -c pwd", os.getcwd())
+        self.execute(f"{VTSH_EXECUTABLE}\nexit\n/bin/echo outer", "outer")
 
     def test_invalid_paths(self):
         status, stdout = self.shell.execute("/bin/cat /sys/proc/foo/bar")

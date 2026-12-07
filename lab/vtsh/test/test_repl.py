@@ -1,6 +1,10 @@
 import os
+import pty
+import select
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -99,17 +103,25 @@ class ReplTests(unittest.TestCase):
 
     def test_cd_changes_directory_for_following_program(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = self.run_shell(f"cd {directory}\n/bin/pwd\n")
+            target = Path(directory).resolve()
+            result = self.run_shell(
+                f"cd {target.name}\n/bin/pwd\n/usr/bin/printenv PWD\n",
+                cwd=target.parent,
+                env={**os.environ, "PWD": str(target.parent)},
+            )
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, directory + "\n")
+        self.assertEqual(result.stdout.splitlines(), [str(target), str(target)])
 
     def test_cd_without_arguments_uses_home(self):
         with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory).resolve()
             environment = os.environ.copy()
             environment["HOME"] = directory
-            result = self.run_shell("cd\n/bin/pwd\n", cwd="/", env=environment)
+            result = self.run_shell(
+                "cd\n/bin/pwd\n/usr/bin/printenv PWD\n", cwd="/", env=environment
+            )
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, directory + "\n")
+        self.assertEqual(result.stdout.splitlines(), [str(target), str(target)])
 
     def test_cd_failure_is_a_command_error(self):
         result = self.run_shell("cd /no/such/vtsh-directory\n")
@@ -138,6 +150,38 @@ class ReplTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "alive\n")
+
+    def test_ctrl_c_discards_partial_command_and_redraws_prompt(self):
+        pid, master = pty.fork()
+        if pid == 0:
+            try:
+                os.execl(BINARY, str(BINARY))
+            finally:
+                os._exit(127)
+
+        def close_shell():
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            os.close(master)
+
+        self.addCleanup(close_shell)
+
+        def read_prompt():
+            output = b""
+            deadline = time.monotonic() + 3
+            while not output.endswith(b"vtsh> "):
+                timeout = max(0, deadline - time.monotonic())
+                self.assertTrue(select.select([master], [], [], timeout)[0], output)
+                chunk = os.read(master, 4096)
+                self.assertTrue(chunk, output)
+                output += chunk
+            return output
+
+        read_prompt()
+        os.write(master, b"exit\x03")
+        self.assertIn(b"\nvtsh> ", read_prompt())
+        os.write(master, b"/bin/echo alive\n")
+        self.assertIn(b"\nalive\r\nvtsh> ", read_prompt())
 
     def test_background_operator_is_rejected_before_execution(self):
         result = self.run_shell("/bin/echo hidden &\n/bin/echo alive\n")
